@@ -405,9 +405,10 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
         verteilung.join(" | ")
     );
     let controller_zeile = format!(
-        "Controller: {}, {} Eingaben, {} Zustände gesendet, Trigger-Effekte {}, Vibration {}",
+        "Controller: {}, {} Eingaben (davon Stick-Zittern verworfen: {}), {} Zustände gesendet, Trigger-Effekte {}, Vibration {}",
         eingabe.name.clone().unwrap_or("keiner".into()),
         eingabe.ereignisse,
+        eingabe.zittern_verworfen,
         gesendet,
         eingabe.trigger_gesendet,
         eingabe.rumble_gesendet
