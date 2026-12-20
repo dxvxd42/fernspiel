@@ -230,12 +230,22 @@ component Startseite inherits VerticalLayout {
 
     HorizontalLayout {
         alignment: space-between;
-        Text {
-            text: "Fernspiel";
-            color: Farben.text;
-            font-size: 22px;
-            font-weight: 700;
-            vertical-alignment: center;
+        HorizontalLayout {
+            spacing: 10px;
+            Image {
+                source: @image-url("zeichen.svg");
+                width: 37px;
+                height: 32px;
+                y: (parent.height - self.height) / 2;
+                accessible-role: none;
+            }
+            Text {
+                text: "Fernspiel";
+                color: Farben.text;
+                font-size: 22px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
         }
         zr := Rectangle {
             width: 40px;
@@ -545,6 +555,7 @@ component Einstellungsseite inherits VerticalLayout {
 
 export component Startfenster inherits Window {
     title: "Fernspiel";
+    icon: @image-url("../paket/fernspiel.svg");
     preferred-width: 460px;
     preferred-height: 780px;
     min-width: 420px;
