@@ -1,0 +1,628 @@
+// Fernspiel – Startfenster und Einstellungen
+
+import { LineEdit, Spinner } from "std-widgets.slint";
+
+export enum PsZustand { suche, an, ruhemodus, nicht-erreichbar, unbekannt }
+
+global Farben {
+    out property <color> hintergrund: #0f1115;
+    out property <color> karte: #181b21;
+    out property <color> rand: #262a33;
+    out property <color> text: #e8eaee;
+    out property <color> leise: #8b919c;
+    out property <color> akzent: #2f6fed;
+    out property <color> akzent-hell: #4a84f5;
+    out property <color> gruen: #3ddc84;
+    out property <color> orange: #f0a030;
+    out property <color> rot: #e05555;
+}
+
+component Zahnrad inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill-rule: evenodd;
+    commands: "M 19.75 9.31 L 22.26 9.75 L 22.26 14.25 L 19.75 14.69 L 19.38 15.58 L 20.84 17.66 L 17.66 20.84 L 15.58 19.38 L 14.69 19.75 L 14.25 22.26 L 9.75 22.26 L 9.31 19.75 L 8.42 19.38 L 6.34 20.84 L 3.16 17.66 L 4.62 15.58 L 4.25 14.69 L 1.74 14.25 L 1.74 9.75 L 4.25 9.31 L 4.62 8.42 L 3.16 6.34 L 6.34 3.16 L 8.42 4.62 L 9.31 4.25 L 9.75 1.74 L 14.25 1.74 L 14.69 4.25 L 15.58 4.62 L 17.66 3.16 L 20.84 6.34 L 19.38 8.42 Z M 15.60 12.00 A 3.6 3.6 0 1 0 8.40 12.00 A 3.6 3.6 0 1 0 15.60 12.00 Z";
+}
+
+// Großer Hauptknopf
+component Hauptknopf inherits Rectangle {
+    in property <string> text;
+    in property <bool> aktiv: true;
+    callback geklickt;
+    height: 56px;
+    border-radius: 12px;
+    background: !aktiv ? #2a2e37 : ta.pressed ? Farben.akzent.darker(15%) : ta.has-hover ? Farben.akzent-hell : Farben.akzent;
+    animate background { duration: 120ms; }
+    Text {
+        text: root.text;
+        color: aktiv ? white : Farben.leise;
+        font-size: 19px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        enabled: aktiv;
+        mouse-cursor: aktiv ? pointer : default;
+        clicked => { root.geklickt(); }
+    }
+}
+
+// Schlichter Textknopf
+component Textknopf inherits Rectangle {
+    in property <string> text;
+    in property <bool> betont: false;
+    callback geklickt;
+    height: 40px;
+    min-width: 96px;
+    border-radius: 8px;
+    background: betont ? (ta.pressed ? Farben.akzent.darker(15%) : ta.has-hover ? Farben.akzent-hell : Farben.akzent)
+                       : (ta.pressed ? #2a2e37 : ta.has-hover ? #22262e : transparent);
+    border-width: betont ? 0 : 1px;
+    border-color: Farben.rand;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            color: betont ? white : Farben.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.geklickt(); }
+    }
+}
+
+// Auswahlleiste mit mehreren Optionen (z. B. 720p / 1080p oder Aus / Schwach / Mittel / Stark)
+component Wahl inherits Rectangle {
+    in property <[string]> optionen;
+    in-out property <int> gewaehlt;
+    callback geaendert;
+    height: 36px;
+    border-radius: 8px;
+    background: #12151a;
+    border-width: 1px;
+    border-color: Farben.rand;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for option[i] in root.optionen: Rectangle {
+            property <bool> aktiv: i == root.gewaehlt;
+            border-radius: 6px;
+            background: aktiv ? Farben.akzent : t.has-hover ? #22262e : transparent;
+            Text {
+                text: option;
+                color: aktiv ? white : Farben.leise;
+                font-size: 14px;
+                font-weight: aktiv ? 600 : 400;
+            }
+            t := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (root.gewaehlt != i) {
+                        root.gewaehlt = i;
+                        root.geaendert();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Ein/Aus-Schalter im Akzent-Blau
+component Schalter inherits Rectangle {
+    in-out property <bool> an;
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: an ? Farben.akzent : #2a2e37;
+    border-width: an ? 0 : 1px;
+    border-color: #3a3f4a;
+    animate background { duration: 120ms; }
+    Rectangle {
+        x: root.an ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.an ? white : #9aa0ab;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.an = !root.an; }
+    }
+}
+
+// Schieberegler mit ganzzahligen Schritten
+component Regler inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> wert;
+    property <float> anteil: (wert - minimum) / (maximum - minimum);
+    height: 24px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: #2a2e37;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: root.anteil * root.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Farben.akzent;
+    }
+    Rectangle {
+        x: root.anteil * (root.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: ta.pressed || ta.has-hover ? white : #e8eaee;
+        border-width: 3px;
+        border-color: Farben.akzent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        function setzen(px: length) {
+            root.wert = Math.round(Math.clamp(px / root.width, 0, 1) * (root.maximum - root.minimum) + root.minimum);
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.setzen(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) { self.setzen(self.mouse-x); }
+        }
+    }
+}
+
+// Eingabefeld, senkrecht mittig in seiner Zeile
+component Feld inherits VerticalLayout {
+    in-out property <string> text;
+    in property <bool> geheim;
+    in property <string> platzhalter;
+    alignment: center;
+    LineEdit {
+        width: 170px;
+        text <=> root.text;
+        input-type: root.geheim ? InputType.password : InputType.text;
+        placeholder-text: root.platzhalter;
+    }
+}
+
+component Zeile inherits HorizontalLayout {
+    in property <string> titel;
+    in property <string> hinweis;
+    spacing: 12px;
+    alignment: stretch;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text { text: root.titel; color: Farben.text; font-size: 15px; }
+        if root.hinweis != "": Text { text: root.hinweis; color: Farben.leise; font-size: 12px; wrap: word-wrap; }
+    }
+    @children
+}
+
+component Startseite inherits VerticalLayout {
+    in property <string> ps5-name;
+    in property <PsZustand> zustand;
+    in property <string> spiel;
+    in property <string> profil-text;
+    in property <bool> beschaeftigt;
+    in property <string> meldung;
+    in property <string> fehler;
+    in property <string> letzte-sitzung;
+    callback verbinden;
+    callback abbrechen;
+    callback einstellungen;
+
+    padding: 28px;
+    spacing: 0px;
+
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: "Fernspiel";
+            color: Farben.text;
+            font-size: 22px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        zr := Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: zt.has-hover ? #22262e : transparent;
+            Zahnrad {
+                width: 22px;
+                height: 22px;
+                fill: zt.has-hover ? Farben.text : Farben.leise;
+            }
+            zt := TouchArea {
+                enabled: !root.beschaeftigt;
+                mouse-cursor: pointer;
+                clicked => { root.einstellungen(); }
+            }
+        }
+    }
+
+    Rectangle { height: 28px; }
+
+    // PS5-Karte
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 10px;
+            Text {
+                text: root.ps5-name;
+                color: Farben.text;
+                font-size: 26px;
+                font-weight: 600;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.zustand == PsZustand.an ? Farben.gruen
+                              : root.zustand == PsZustand.ruhemodus ? Farben.orange
+                              : root.zustand == PsZustand.nicht-erreichbar ? Farben.rot
+                              : Farben.leise;
+                }
+                Text {
+                    text: root.zustand == PsZustand.an ? "Eingeschaltet"
+                        : root.zustand == PsZustand.ruhemodus ? "Ruhemodus"
+                        : root.zustand == PsZustand.nicht-erreichbar ? "Nicht erreichbar"
+                        : root.zustand == PsZustand.suche ? "Suche …"
+                        : "Unbekannt";
+                    color: Farben.text;
+                    font-size: 15px;
+                }
+            }
+            Text {
+                text: root.spiel != "" ? "Läuft: " + root.spiel
+                    : root.zustand == PsZustand.nicht-erreichbar ? "Ganz ausgeschaltet oder nicht im Netz"
+                    : root.zustand == PsZustand.ruhemodus ? "Wird beim Spielen automatisch geweckt"
+                    : root.zustand == PsZustand.an ? "Bereit"
+                    : " ";
+                color: Farben.leise;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { height: 24px; }
+
+    Hauptknopf {
+        text: root.beschaeftigt ? "Bitte warten …" : "Spielen";
+        aktiv: !root.beschaeftigt;
+        geklickt => { root.verbinden(); }
+    }
+
+    Rectangle { height: 14px; }
+
+    Text {
+        text: root.profil-text;
+        color: Farben.leise;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+
+    Rectangle { height: 20px; }
+
+    // Fortschritt, Fehler, letzte Sitzung
+    if root.beschaeftigt: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            Spinner {
+                indeterminate: true;
+                width: 20px;
+                height: 20px;
+            }
+            Text {
+                text: root.meldung;
+                color: Farben.text;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Textknopf {
+                text: "Abbrechen";
+                geklickt => { root.abbrechen(); }
+            }
+        }
+    }
+    if !root.beschaeftigt && root.fehler != "": Rectangle {
+        vertical-stretch: 0;
+        background: #2a1719;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #5a2a2e;
+        VerticalLayout {
+            padding: 14px;
+            Text {
+                text: root.fehler;
+                color: #f2b8b8;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if !root.beschaeftigt && root.fehler == "" && root.letzte-sitzung != "": Text {
+        text: root.letzte-sitzung;
+        color: Farben.leise;
+        font-size: 13px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Rectangle { vertical-stretch: 1; }
+
+    Text {
+        text: "Im Spiel: F11 Vollbild · F3 Infos · Strg+Q zurück";
+        color: #5d636e;
+        font-size: 12px;
+        horizontal-alignment: center;
+    }
+}
+
+component Einstellungsseite inherits VerticalLayout {
+    in-out property <int> aufloesung;    // 0 = 720p, 1 = 1080p
+    in-out property <int> trigger;       // 0 Aus, 1 Schwach, 2 Mittel, 3 Stark
+    in-out property <int> vibration;
+    in-out property <float> bitrate;     // Mbit/s
+    in-out property <bool> glaettung;
+    in-out property <bool> vollbild;
+    in-out property <string> adresse;
+    in-out property <string> pin;
+    in property <bool> pin-gesetzt;
+    in property <string> fehler;
+    callback speichern;
+    callback zurueck;
+
+    padding: 28px;
+    spacing: 0px;
+
+    Text {
+        text: "Einstellungen";
+        color: Farben.text;
+        font-size: 22px;
+        font-weight: 700;
+    }
+
+    Rectangle { height: 22px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 18px;
+
+            Zeile {
+                titel: "Auflösung";
+                Wahl {
+                    width: 160px;
+                    optionen: ["720p", "1080p"];
+                    gewaehlt <=> root.aufloesung;
+                    geaendert => { root.bitrate = root.aufloesung == 1 ? 15 : 10; }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    Text { text: "Bitrate"; color: Farben.text; font-size: 15px; horizontal-stretch: 1; }
+                    Text { text: Math.round(root.bitrate) + " Mbit/s"; color: Farben.leise; font-size: 14px; }
+                }
+                Regler {
+                    minimum: 5;
+                    maximum: 40;
+                    wert <=> root.bitrate;
+                }
+            }
+            Zeile {
+                titel: "Glättung";
+                hinweis: "Gleichmäßigere Anzeige, dafür ca. 17 ms mehr Verzögerung";
+                VerticalLayout { alignment: center; Schalter { an <=> root.glaettung; } }
+            }
+            Zeile {
+                titel: "Im Vollbild starten";
+                VerticalLayout { alignment: center; Schalter { an <=> root.vollbild; } }
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Trigger-Widerstand"; color: Farben.text; font-size: 15px; }
+                Wahl {
+                    optionen: ["Aus", "Schwach", "Mittel", "Stark"];
+                    gewaehlt <=> root.trigger;
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Vibration"; color: Farben.text; font-size: 15px; }
+                Wahl {
+                    optionen: ["Aus", "Schwach", "Mittel", "Stark"];
+                    gewaehlt <=> root.vibration;
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Zeile {
+                titel: "PS5-Adresse";
+                Feld {
+                    text <=> root.adresse;
+                    platzhalter: "z. B. 192.168.1.50";
+                }
+            }
+            Zeile {
+                titel: "Anmelde-PIN";
+                hinweis: root.pin-gesetzt ? "Gespeichert – leer lassen, um sie zu behalten" : "Noch keine PIN gespeichert";
+                Feld {
+                    text <=> root.pin;
+                    geheim: true;
+                    platzhalter: root.pin-gesetzt ? "" : "4 Ziffern";
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 14px; }
+
+    if root.fehler != "": Text {
+        text: root.fehler;
+        color: #f2b8b8;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    Rectangle { vertical-stretch: 1; }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        Textknopf {
+            text: "Abbrechen";
+            geklickt => { root.zurueck(); }
+        }
+        Textknopf {
+            text: "Speichern";
+            betont: true;
+            geklickt => { root.speichern(); }
+        }
+    }
+}
+
+export component Startfenster inherits Window {
+    title: "Fernspiel";
+    preferred-width: 460px;
+    preferred-height: 780px;
+    min-width: 420px;
+    min-height: 600px;
+    background: Farben.hintergrund;
+    default-font-size: 14px;
+
+    // Startseite
+    in property <string> ps5-name: "PS5";
+    in property <PsZustand> zustand: PsZustand.suche;
+    in property <string> spiel;
+    in property <string> profil-text;
+    in property <bool> beschaeftigt;
+    in property <string> meldung;
+    in property <string> fehler;
+    in property <string> letzte-sitzung;
+    in-out property <int> seite: 0; // 0 Start, 1 Einstellungen
+
+    // Einstellungen (Rust füllt sie beim Öffnen)
+    in-out property <int> e-aufloesung: 1;
+    in-out property <int> e-trigger: 3;
+    in-out property <int> e-vibration: 3;
+    in-out property <float> e-bitrate: 15;
+    in-out property <bool> e-glaettung: false;
+    in-out property <bool> e-vollbild: true;
+    in-out property <string> e-adresse;
+    in-out property <string> e-pin;
+    in property <bool> e-pin-gesetzt;
+    in property <string> e-fehler;
+
+    callback verbinden();
+    callback abbrechen();
+    callback einstellungen-oeffnen();
+    callback einstellungen-speichern();
+
+    forward-focus: tasten;
+    changed seite => {
+        if (root.seite == 0) { tasten.focus(); }
+    }
+    tasten := FocusScope {
+        key-pressed(e) => {
+            if (root.seite == 0 && !root.beschaeftigt && (e.text == Key.Return || e.text == " ")) {
+                root.verbinden();
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                if (root.seite == 1) { root.seite = 0; return accept; }
+                if (root.beschaeftigt) { root.abbrechen(); return accept; }
+            }
+            reject
+        }
+
+        if root.seite == 0: Startseite {
+            ps5-name: root.ps5-name;
+            zustand: root.zustand;
+            spiel: root.spiel;
+            profil-text: root.profil-text;
+            beschaeftigt: root.beschaeftigt;
+            meldung: root.meldung;
+            fehler: root.fehler;
+            letzte-sitzung: root.letzte-sitzung;
+            verbinden => { root.verbinden(); }
+            abbrechen => { root.abbrechen(); }
+            einstellungen => { root.einstellungen-oeffnen(); }
+        }
+        if root.seite == 1: Einstellungsseite {
+            aufloesung <=> root.e-aufloesung;
+            trigger <=> root.e-trigger;
+            vibration <=> root.e-vibration;
+            bitrate <=> root.e-bitrate;
+            glaettung <=> root.e-glaettung;
+            vollbild <=> root.e-vollbild;
+            adresse <=> root.e-adresse;
+            pin <=> root.e-pin;
+            pin-gesetzt: root.e-pin-gesetzt;
+            fehler: root.e-fehler;
+            speichern => { root.einstellungen-speichern(); }
+            zurueck => { root.seite = 0; tasten.focus(); }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fernspiel
+GenericName=PS5 Remote Play
+Comment=PS5 per Remote Play im Heimnetz spielen
+Exec=fernspiel
+Icon=input-gamepad
+Terminal=false
+Categories=Game;
+Keywords=PS5;PlayStation;Remote Play;Stream;
+StartupWMClass=fernspiel

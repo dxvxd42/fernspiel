@@ -1,0 +1,12 @@
+[package]
+name = "chiaki-sys"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+links = "chiaki"
+description = "Rohe Rust-Anbindung an libchiaki (aus chiaki-ng, statisch gebaut)"
+
+[build-dependencies]
+bindgen = "0.73"
+cmake = "0.1"
+pkg-config = "0.3"

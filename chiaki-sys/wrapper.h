@@ -1,0 +1,12 @@
+#include <chiaki/common.h>
+#include <chiaki/log.h>
+#include <chiaki/discovery.h>
+#include <chiaki/regist.h>
+#include <chiaki/session.h>
+#include <chiaki/controller.h>
+#include <chiaki/opusdecoder.h>
+#include <chiaki/ffmpegdecoder.h>
+#include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/pixdesc.h>
+#include <libavutil/hwcontext_drm.h>
