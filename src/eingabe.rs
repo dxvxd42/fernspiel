@@ -12,30 +12,6 @@ pub struct Eingabe {
     pub ereignisse: u64,
     pub trigger_gesendet: u64,
     pub rumble_gesendet: u64,
-    /// Stick-Änderungen, die als Zittern verworfen wurden (siehe `stick_entprellen`)
-    pub zittern_verworfen: u64,
-    /// letzte Bewegungsrichtung je Stickachse (LX, LY, RX, RY): -1, 0, +1
-    richtung: [i8; 4],
-}
-
-/// Eine Stufe des Sticks: der DualSense misst 8 Bit, SDL streckt das auf 16 Bit (× 257).
-const STICK_STUFE: i32 = 257;
-
-/// Entprellen einer Stickachse. Der DualSense springt im Ruhezustand ständig zwischen zwei benachbarten Werten
-/// (gemessen 20.12. per BT: ~20 Änderungen/s, nur Sprünge um 1 Stufe). Verworfen wird nur ein Sprung um höchstens
-/// eine Stufe GEGEN die letzte Bewegungsrichtung; echte Bewegung kommt in voller Auflösung durch, eine Umkehr
-/// verzögert sich um höchstens 1/256 Stickweg. Ergebnis: neuer Wert oder None (verwerfen).
-fn stick_entprellen(bisher: i16, richtung: &mut i8, neu: i16) -> Option<i16> {
-    let d = neu as i32 - bisher as i32;
-    if d == 0 {
-        return None;
-    }
-    let r = d.signum() as i8;
-    if d.abs() <= STICK_STUFE && *richtung != 0 && r != *richtung {
-        return None;
-    }
-    *richtung = r;
-    Some(neu)
 }
 
 /// Trigger-Effekttyp „aus“ (setzt Widerstand/Vibration im Trigger zurück)
@@ -60,8 +36,6 @@ impl Eingabe {
             ereignisse: 0,
             trigger_gesendet: 0,
             rumble_gesendet: 0,
-            zittern_verworfen: 0,
-            richtung: [0; 4],
         };
         // schon angeschlossene Controller kommen auch als GAMEPAD_ADDED-Ereignis; zur Sicherheit direkt öffnen
         unsafe {
@@ -149,7 +123,6 @@ impl Eingabe {
                 self.pad = std::ptr::null_mut();
                 println!("Controller getrennt: {}", self.name.take().unwrap_or_default());
                 unsafe { c::chiaki_controller_state_set_idle(z) };
-                self.richtung = [0; 4];
                 return true;
             }
             false
@@ -179,27 +152,11 @@ impl Eingabe {
             true
         } else if typ == SDL_EVENT_GAMEPAD_AXIS_MOTION.0 {
             let a = unsafe { ev.gaxis };
-            let stick = match SDL_GamepadAxis(a.axis as i32) {
-                SDL_GAMEPAD_AXIS_LEFTX => Some((&mut z.left_x, 0)),
-                SDL_GAMEPAD_AXIS_LEFTY => Some((&mut z.left_y, 1)),
-                SDL_GAMEPAD_AXIS_RIGHTX => Some((&mut z.right_x, 2)),
-                SDL_GAMEPAD_AXIS_RIGHTY => Some((&mut z.right_y, 3)),
-                _ => None,
-            };
-            if let Some((wert, i)) = stick {
-                self.ereignisse += 1;
-                return match stick_entprellen(*wert, &mut self.richtung[i], a.value) {
-                    Some(v) => {
-                        *wert = v;
-                        true
-                    }
-                    None => {
-                        self.zittern_verworfen += 1;
-                        false
-                    }
-                };
-            }
             match SDL_GamepadAxis(a.axis as i32) {
+                SDL_GAMEPAD_AXIS_LEFTX => z.left_x = a.value,
+                SDL_GAMEPAD_AXIS_LEFTY => z.left_y = a.value,
+                SDL_GAMEPAD_AXIS_RIGHTX => z.right_x = a.value,
+                SDL_GAMEPAD_AXIS_RIGHTY => z.right_y = a.value,
                 // SDL: 0..32767, PS5: 0..255
                 SDL_GAMEPAD_AXIS_LEFT_TRIGGER => z.l2_state = (a.value.max(0) >> 7) as u8,
                 SDL_GAMEPAD_AXIS_RIGHT_TRIGGER => z.r2_state = (a.value.max(0) >> 7) as u8,
@@ -219,50 +176,5 @@ impl Drop for Eingabe {
             self.effekte_zuruecksetzen();
             unsafe { SDL_CloseGamepad(self.pad) };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lauf(start: i16, werte: &[i16]) -> (Vec<i16>, usize) {
-        let (mut bisher, mut richtung, mut verworfen, mut gesendet) = (start, 0i8, 0, vec![]);
-        for &w in werte {
-            match stick_entprellen(bisher, &mut richtung, w) {
-                Some(v) => {
-                    bisher = v;
-                    gesendet.push(v)
-                }
-                None => verworfen += 1,
-            }
-        }
-        (gesendet, verworfen)
-    }
-
-    #[test]
-    fn zittern_zwischen_zwei_werten_wird_verworfen() {
-        // gemessen: LY springt 1156 <-> 1413 (132 <-> 133)
-        let werte: Vec<i16> = (0..100).map(|i| if i % 2 == 0 { 1413 } else { 1156 }).collect();
-        let (gesendet, _) = lauf(1156, &werte);
-        assert_eq!(gesendet, vec![1413]); // nur der erste Sprung geht raus
-    }
-
-    #[test]
-    fn echte_bewegung_kommt_vollstaendig_durch() {
-        let hoch: Vec<i16> = (0..20).map(|i| (i * STICK_STUFE) as i16).collect();
-        let (gesendet, verworfen) = lauf(-STICK_STUFE as i16, &hoch);
-        assert_eq!((gesendet.len(), verworfen), (20, 0));
-        // Umkehr: erste Stufe zurück wird geschluckt, ab der zweiten geht es weiter
-        let (gesendet, verworfen) = lauf(1000, &[1000 + 257, 1000, 1000 - 257, 1000 - 514]);
-        assert_eq!(gesendet, vec![1257, 743, 486]);
-        assert_eq!(verworfen, 1);
-    }
-
-    #[test]
-    fn schneller_ruecksprung_zur_mitte_geht_durch() {
-        // Stick losgelassen: großer Sprung gegen die Richtung muss sofort durch
-        let (gesendet, _) = lauf(0, &[10000, 20000, 32767, 0]);
-        assert_eq!(gesendet, vec![10000, 20000, 32767, 0]);
     }
 }
