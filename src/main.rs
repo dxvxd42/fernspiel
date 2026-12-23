@@ -6,6 +6,7 @@ mod einstellungen;
 mod infos;
 mod oberflaeche;
 mod ps5;
+mod psn;
 mod sitzung;
 mod spiel;
 mod ton;

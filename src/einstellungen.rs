@@ -13,8 +13,12 @@ pub struct Einstellungen {
     /// Anzeige im Bildschirmtakt mit 1 Bild Puffer (+17 ms). Standard aus (Messung 20.12.: bringt wenig).
     pub glaettung: bool,
     pub vollbild: bool,
-    /// Leer: Adresse aus der chiaki-ng-Registrierung
+    /// Früher: Adresse der (einzigen) chiaki-ng-Konsole. Gilt weiter für die erste chiaki-ng-Konsole, bis die
+    /// Adresse in den Einstellungen gespeichert wird (dann steht sie in konsolen.toml und dieses Feld wird leer).
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub adresse: String,
+    /// Gewählte Konsole (`Konsole::kennung`); leer = die erste
+    pub konsole: String,
     /// Vibration aus dem Haptik-Signal erst ab dieser Stärke (0–255); darunter liegt das Grundsignal vieler Spiele
     pub haptik_schwelle: u8,
     /// Widerstand der adaptiven Trigger
@@ -69,7 +73,19 @@ impl Stufe {
         }
     }
 
-    /// Faktor für die Vibration (in Software, vor dem Senden)
+    /// Verstärkung der Vibration aus dem Haptik-Tonsignal (nach der Schwelle). Das Signal ist leise: im Nutzertest
+    /// 20.12. lag es auf „Stark“ (damals ×1) nie über 127 von 255, über 64 nur in 1,1 % der Takte → zu schwach
+    /// (Nutzer 21.12.). Stark ×2,5 bringt 16–31 → 40–77, 32–63 → 80–157, 64–127 → 160–255.
+    pub fn haptik_verstaerkung(self) -> f32 {
+        match self {
+            Stufe::Aus => 0.0,
+            Stufe::Schwach => 0.9,
+            Stufe::Mittel => 1.6,
+            Stufe::Stark => 2.5,
+        }
+    }
+
+    /// Faktor für RUMBLE-Ereignisse der PS5 (schon volle Skala, darum höchstens 1)
     pub fn faktor(self) -> f32 {
         match self {
             Stufe::Aus => 0.0,
@@ -101,6 +117,7 @@ impl Default for Einstellungen {
             glaettung: false,
             vollbild: true,
             adresse: String::new(),
+            konsole: String::new(),
             haptik_schwelle: 16,
             trigger: Stufe::Stark,
             vibration: Stufe::Stark,

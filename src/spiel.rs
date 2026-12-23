@@ -7,14 +7,20 @@ use crate::{anzeige, dekoder, eingabe, ps5, sitzung, ton};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-/// Konsole aus der chiaki-ng-Registrierung; die Adresse aus den Einstellungen geht vor.
+/// Die in den Einstellungen gewählte Konsole (sonst die erste) samt Adresse.
 pub fn konsole_laden(einst: &Einstellungen) -> Result<(Konsole, Ipv4Addr), String> {
-    let mut konsole = config::lade_konsolen()?.remove(0);
-    if !einst.adresse.trim().is_empty() {
-        konsole.adresse = einst.adresse.trim().to_string();
+    let mut alle = config::lade_konsolen(&einst.adresse)?;
+    if alle.is_empty() {
+        return Err("Noch keine Konsole registriert – in den Einstellungen unter „Konsole hinzufügen“.".into());
+    }
+    let nr = alle.iter().position(|k| k.kennung() == einst.konsole).unwrap_or(0);
+    let konsole = alle.swap_remove(nr);
+    if konsole.adresse.trim().is_empty() {
+        return Err(format!("Für {} ist keine Adresse eingetragen (Einstellungen → PS5-Adresse).", konsole.name));
     }
     let adresse: Ipv4Addr = konsole
         .adresse
+        .trim()
         .parse()
         .map_err(|_| format!("Adresse „{}“ ist keine IPv4-Adresse", konsole.adresse))?;
     Ok((konsole, adresse))
@@ -55,6 +61,30 @@ pub fn wach_machen(
 }
 
 pub const ABGEBROCHEN: &str = "abgebrochen";
+
+/// So lange darf im laufenden Stream nichts ankommen, dann gilt die Verbindung als verloren.
+/// libchiaki merkt einen Netzabriss nicht selbst (UDP) und liefe sonst endlos weiter.
+const OHNE_SIGNAL_MAX: Duration = Duration::from_secs(10);
+
+/// Merkt sich, wann zuletzt Bild- oder Tonpakete dazugekommen sind.
+struct Signalwaechter {
+    stand: u64,
+    zuletzt: Instant,
+}
+
+impl Signalwaechter {
+    fn neu(jetzt: Instant) -> Self {
+        Signalwaechter { stand: 0, zuletzt: jetzt }
+    }
+    /// `pakete`: Summe aller bisher empfangenen Bild- und Tonpakete. `true`: Verbindung verloren.
+    fn verloren(&mut self, pakete: u64, jetzt: Instant) -> bool {
+        if pakete != self.stand {
+            self.stand = pakete;
+            self.zuletzt = jetzt;
+        }
+        jetzt.duration_since(self.zuletzt) >= OHNE_SIGNAL_MAX
+    }
+}
 
 pub struct Optionen {
     pub profil: sitzung::Bildprofil,
@@ -140,6 +170,7 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
     let (mut zu_lang_seit, mut aufgeholt) = (0u32, 0u64);
     let mut erstes_bild: Option<Duration> = None;
     let mut ergebnis = Ok(());
+    let mut signal = Signalwaechter::neu(start);
     // Infoanzeige (F3): Zeilen werden mit der Sekundenmessung erneuert
     // Debug-Build: FERNSPIEL_INFOS=1 blendet die Infoanzeige gleich ein (zum Prüfen per Bildschirmfoto)
     // Haptik → Vibration: alle 30 ms den Mittelwert aller seither angekommenen Pakete senden
@@ -150,6 +181,9 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
     let mut haptik_stau_max = 0usize;
     // Verteilung der gesendeten Werte (0..255) je 30-ms-Takt, zum Einstellen der Schwelle
     let mut haptik_verteilung = [0u64; 8];
+    let mut gesendet_verteilung = [0u64; 8];
+    // (Stufe laut PS5, wirksame Stufe) – für die Zusammenfassung
+    let mut stufen_zuletzt = (Stufe::Stark, Stufe::Stark);
     let mut infos_an = cfg!(debug_assertions) && std::env::var("FERNSPIEL_INFOS").as_deref() == Ok("1");
     let mut info_zeilen: Vec<String> = vec!["Messe …".into()];
 
@@ -209,7 +243,9 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
             let mut e = z.effekte.lock().unwrap();
             // wirksam ist jeweils die schwächere Stufe aus PS5-Einstellung und Fernspiel-Einstellung
             let trigger_stufe = e.ps5_trigger.min(opt.trigger);
-            let vibration = e.ps5_vibration.min(opt.vibration).faktor();
+            let vibration_stufe = e.ps5_vibration.min(opt.vibration);
+            let vibration = vibration_stufe.faktor();
+            stufen_zuletzt = (e.ps5_vibration, vibration_stufe);
             if let Some((tl, dl, tr, dr)) = e.trigger.take() {
                 if trigger_stufe != Stufe::Aus {
                     // oberes Halbbyte (Vibration) 0: die Vibration wird in Software abgeschwächt
@@ -225,12 +261,21 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
                 haptik_stau_max = haptik_stau_max.max(n);
                 let summe: u32 = e.haptik.drain(..).map(u32::from).sum();
                 let staerke = if n == 0 { 0 } else { summe / n as u32 };
-                let roh = ((staerke as f32 * vibration) as u32 >> 8).min(255) as u8;
+                let roh = (staerke >> 8).min(255) as u8;
+                // Schwelle auf dem Rohsignal (die Stufe ändert nur die Stärke, nicht wie oft es vibriert),
+                // danach verstärken: das Signal allein erreicht kaum die halbe Motorkraft
+                let b = if roh < opt.haptik_schwelle || vibration_stufe == Stufe::Aus {
+                    0
+                } else {
+                    (roh as f32 * vibration_stufe.haptik_verstaerkung()).round().min(255.0) as u8
+                };
                 if erstes_bild.is_some() {
                     // Rohstärke vor der Schwelle zählen, damit man die Schwelle daran einstellen kann
                     haptik_verteilung[(8 - roh.leading_zeros() as usize).saturating_sub(1).min(7)] += 1;
+                    if b > 0 {
+                        gesendet_verteilung[(8 - b.leading_zeros() as usize).saturating_sub(1).min(7)] += 1;
+                    }
                 }
-                let b = if roh < opt.haptik_schwelle { 0 } else { roh };
                 if b > 0 || haptik_an {
                     // kurze Dauer, jeden Takt erneuert: endet von selbst, falls das Stopp verloren geht
                     eingabe.rumble_fuer(b, b, 150);
@@ -366,6 +411,13 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
                 break;
             }
         }
+        if signal.verloren(z.bilder.load(Relaxed) + z.ton_pakete.load(Relaxed), Instant::now()) && erstes_bild.is_some() {
+            ergebnis = Err(format!(
+                "Verbindung zur PS5 verloren ({} s kein Signal) – Netzwerk prüfen",
+                OHNE_SIGNAL_MAX.as_secs()
+            ));
+            break;
+        }
         if erstes_bild.is_none() && start.elapsed() > Duration::from_secs(30) {
             ergebnis = Err("nach 30 s noch kein Bild".into());
             break;
@@ -393,16 +445,30 @@ pub fn spielen(log: &mut ps5::Log, konsole: &Konsole, opt: &Optionen) -> Result<
         .zip(haptik_verteilung)
         .map(|(g, n)| format!("{g}: {:.1} %", n as f64 * 100.0 / takte_gesamt as f64))
         .collect();
+    let gesendet_gesamt: u64 = gesendet_verteilung.iter().sum::<u64>().max(1);
+    let gesendet_text: Vec<String> = grenzen
+        .iter()
+        .zip(gesendet_verteilung)
+        .map(|(g, n)| format!("{g}: {:.1} %", n as f64 * 100.0 / gesendet_gesamt as f64))
+        .collect();
     let haptik_zeile = format!(
         "Haptik: {} Pakete von der PS5, davon über Rauschen {}, {} Vibrationsbefehle gesendet, Stau max {} Pakete, Schwelle {}\n\
-         Haptik-Rohstärke je 30-ms-Takt (0–255, vor der Schwelle, {} Takte): {}",
+         Vibrationsstufe: PS5 {:?}, Fernspiel {:?} → wirksam {:?} (Verstärkung ×{})\n\
+         Haptik-Rohstärke je 30-ms-Takt (0–255, vor der Schwelle, {} Takte): {}\n\
+         Gesendete Motorstärke (0–255, {} vibrierende Takte): {}",
         z.haptik_pakete.load(Relaxed),
         z.haptik_spuerbar.load(Relaxed),
         haptik_gesendet,
         haptik_stau_max,
         opt.haptik_schwelle,
+        stufen_zuletzt.0,
+        opt.vibration,
+        stufen_zuletzt.1,
+        stufen_zuletzt.1.haptik_verstaerkung(),
         takte_gesamt,
-        verteilung.join(" | ")
+        verteilung.join(" | "),
+        gesendet_verteilung.iter().sum::<u64>(),
+        gesendet_text.join(" | ")
     );
     let controller_zeile = format!(
         "Controller: {}, {} Eingaben, {} Zustände gesendet, Trigger-Effekte {}, Vibration {}",
@@ -580,4 +646,21 @@ fn verbinden(
         }
     }
     unreachable!("die letzte Runde kehrt immer zurück")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signalwaechter_meldet_erst_nach_der_frist() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut w = Signalwaechter::neu(t0);
+        assert!(!w.verloren(5, t0 + s(1)));
+        assert!(!w.verloren(5, t0 + s(10))); // erst 9 s ohne neues Paket
+        assert!(!w.verloren(6, t0 + s(30))); // Paket kam gerade noch: Frist beginnt neu
+        assert!(!w.verloren(6, t0 + s(39)));
+        assert!(w.verloren(6, t0 + s(40)));
+    }
 }

@@ -1,8 +1,14 @@
 // Fernspiel – Startfenster und Einstellungen
 
-import { LineEdit, Spinner } from "std-widgets.slint";
+import { LineEdit, Spinner, ScrollView } from "std-widgets.slint";
 
 export enum PsZustand { suche, an, ruhemodus, nicht-erreichbar, unbekannt }
+
+export struct KonsoleZeile {
+    name: string,
+    adresse: string,
+    eigene: bool, // in Fernspiel registriert (sonst aus chiaki-ng)
+}
 
 global Farben {
     out property <color> hintergrund: #0f1115;
@@ -188,9 +194,12 @@ component Feld inherits VerticalLayout {
     in-out property <string> text;
     in property <bool> geheim;
     in property <string> platzhalter;
+    in property <length> breite: 170px;
+    in property <bool> aktiv: true;
     alignment: center;
     LineEdit {
-        width: 170px;
+        width: root.breite;
+        enabled: root.aktiv;
         text <=> root.text;
         input-type: root.geheim ? InputType.password : InputType.text;
         placeholder-text: root.platzhalter;
@@ -210,6 +219,54 @@ component Zeile inherits HorizontalLayout {
         if root.hinweis != "": Text { text: root.hinweis; color: Farben.leise; font-size: 12px; wrap: word-wrap; }
     }
     @children
+}
+
+// Eine Konsole in der Auswahlliste
+component KonsolenEintrag inherits Rectangle {
+    in property <KonsoleZeile> zeile;
+    in property <bool> gewaehlt;
+    callback geklickt;
+    height: 52px;
+    border-radius: 10px;
+    background: gewaehlt ? #1b2436 : ta.has-hover ? #1e2128 : #14171c;
+    border-width: 1px;
+    border-color: gewaehlt ? Farben.akzent : Farben.rand;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        // Auswahlpunkt
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            border-width: 2px;
+            border-color: root.gewaehlt ? Farben.akzent : #4a505c;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.gewaehlt ? Farben.akzent-hell : transparent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.zeile.name; color: Farben.text; font-size: 15px; overflow: elide; }
+            Text {
+                text: (root.zeile.adresse != "" ? root.zeile.adresse : "keine Adresse")
+                    + (root.zeile.eigene ? "" : " · aus chiaki-ng");
+                color: Farben.leise;
+                font-size: 12px;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.geklickt(); }
+    }
 }
 
 component Startseite inherits VerticalLayout {
@@ -409,10 +466,18 @@ component Einstellungsseite inherits VerticalLayout {
     in-out property <string> pin;
     in property <bool> pin-gesetzt;
     in property <string> fehler;
+    in property <string> meldung;
+    in property <[KonsoleZeile]> konsolen;
+    in-out property <int> konsole;      // Index in konsolen
     callback speichern;
     callback zurueck;
+    callback konsole-gewaehlt(int);
+    callback hinzufuegen;
+    callback entfernen;
+    property <bool> entfernen-fragen: false;
 
     padding: 28px;
+    padding-right: 14px;
     spacing: 0px;
 
     Text {
@@ -422,7 +487,91 @@ component Einstellungsseite inherits VerticalLayout {
         font-weight: 700;
     }
 
-    Rectangle { height: 22px; }
+    Rectangle { height: 18px; }
+
+    ScrollView {
+    vertical-stretch: 1;
+    VerticalLayout {
+    padding-right: 14px;
+    spacing: 0px;
+
+    // Konsole: Auswahl, Adresse, PIN, hinzufügen/entfernen
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text { text: "Konsole"; color: Farben.text; font-size: 15px; font-weight: 600; }
+            VerticalLayout {
+                spacing: 8px;
+                for z[i] in root.konsolen: KonsolenEintrag {
+                    zeile: z;
+                    gewaehlt: i == root.konsole;
+                    geklickt => {
+                        if (root.konsole != i) {
+                            root.konsole = i;
+                            root.entfernen-fragen = false;
+                            root.konsole-gewaehlt(i);
+                        }
+                    }
+                }
+                if root.konsolen.length == 0: Text {
+                    text: "Noch keine Konsole registriert.";
+                    color: Farben.leise;
+                    font-size: 13px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Textknopf {
+                    text: "+ Konsole hinzufügen";
+                    geklickt => { root.entfernen-fragen = false; root.hinzufuegen(); }
+                }
+                if root.konsole >= 0 && root.konsole < root.konsolen.length && root.konsolen[root.konsole].eigene: Textknopf {
+                    text: root.entfernen-fragen ? "Wirklich entfernen?" : "Entfernen";
+                    geklickt => {
+                        if (root.entfernen-fragen) {
+                            root.entfernen-fragen = false;
+                            root.entfernen();
+                        } else {
+                            root.entfernen-fragen = true;
+                        }
+                    }
+                }
+            }
+            if root.meldung != "": Text {
+                text: root.meldung;
+                color: Farben.gruen;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 1px; background: Farben.rand; }
+            Zeile {
+                titel: "PS5-Adresse";
+                hinweis: "der gewählten Konsole";
+                Feld {
+                    text <=> root.adresse;
+                    platzhalter: "z. B. 192.168.1.50";
+                }
+            }
+            Zeile {
+                titel: "Anmelde-PIN";
+                hinweis: root.pin-gesetzt ? "Gespeichert – leer lassen, um sie zu behalten" : "Noch keine PIN gespeichert";
+                Feld {
+                    text <=> root.pin;
+                    geheim: true;
+                    platzhalter: root.pin-gesetzt ? "" : "4 Ziffern";
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
 
     Rectangle {
         background: Farben.karte;
@@ -497,35 +646,8 @@ component Einstellungsseite inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 16px; }
-
-    Rectangle {
-        background: Farben.karte;
-        border-radius: 16px;
-        vertical-stretch: 0;
-        border-width: 1px;
-        border-color: Farben.rand;
-        VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
-            Zeile {
-                titel: "PS5-Adresse";
-                Feld {
-                    text <=> root.adresse;
-                    platzhalter: "z. B. 192.168.1.50";
-                }
-            }
-            Zeile {
-                titel: "Anmelde-PIN";
-                hinweis: root.pin-gesetzt ? "Gespeichert – leer lassen, um sie zu behalten" : "Noch keine PIN gespeichert";
-                Feld {
-                    text <=> root.pin;
-                    geheim: true;
-                    platzhalter: root.pin-gesetzt ? "" : "4 Ziffern";
-                }
-            }
-        }
-    }
+    } // VerticalLayout
+    } // ScrollView
 
     Rectangle { height: 14px; }
 
@@ -536,11 +658,12 @@ component Einstellungsseite inherits VerticalLayout {
         wrap: word-wrap;
     }
 
-    Rectangle { vertical-stretch: 1; }
+    Rectangle { height: 14px; }
 
     HorizontalLayout {
         alignment: end;
         spacing: 10px;
+        padding-right: 14px;
         Textknopf {
             text: "Abbrechen";
             geklickt => { root.zurueck(); }
@@ -549,6 +672,262 @@ component Einstellungsseite inherits VerticalLayout {
             text: "Speichern";
             betont: true;
             geklickt => { root.speichern(); }
+        }
+    }
+}
+
+// Neue Konsole registrieren („Gerät verknüpfen“ auf der PS5)
+component Hinzufuegeseite inherits VerticalLayout {
+    in-out property <string> adresse;
+    in-out property <string> code;
+    in-out property <string> konto;
+    in property <string> konto-hinweis;
+    in property <bool> beschaeftigt;
+    in property <string> fehler;
+    callback registrieren;
+    callback abbrechen;
+    callback psn-anmelden;
+
+    padding: 28px;
+    spacing: 0px;
+
+    Text {
+        text: "Konsole hinzufügen";
+        color: Farben.text;
+        font-size: 22px;
+        font-weight: 700;
+    }
+
+    Rectangle { height: 18px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            Text { text: "So geht’s"; color: Farben.text; font-size: 15px; font-weight: 600; }
+            Text {
+                text: "1. PS5 einschalten.\n2. Auf der PS5: Einstellungen → System → Remote Play → Gerät verknüpfen.\n3. Die PS5 zeigt einen 8-stelligen Code (gilt etwa 5 Minuten). Hier eintragen und „Registrieren“ drücken.";
+                color: Farben.leise;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            Zeile {
+                titel: "PS5-Adresse";
+                hinweis: "IP-Adresse im Heimnetz";
+                Feld {
+                    text <=> root.adresse;
+                    aktiv: !root.beschaeftigt;
+                    platzhalter: "z. B. 192.168.1.50";
+                }
+            }
+            Zeile {
+                titel: "Code von der PS5";
+                Feld {
+                    text <=> root.code;
+                    aktiv: !root.beschaeftigt;
+                    platzhalter: "8 Ziffern";
+                }
+            }
+            Zeile {
+                titel: "PSN-Konto-ID";
+                hinweis: root.konto-hinweis;
+                Feld {
+                    text <=> root.konto;
+                    aktiv: !root.beschaeftigt;
+                    platzhalter: "Base64, 12 Zeichen";
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                if !root.beschaeftigt: Textknopf {
+                    text: "Per PlayStation-Anmeldung holen …";
+                    geklickt => { root.psn-anmelden(); }
+                }
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
+
+    if root.beschaeftigt: HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        Spinner {
+            indeterminate: true;
+            width: 20px;
+            height: 20px;
+        }
+        Text {
+            text: "Registriere bei der PS5 …";
+            color: Farben.text;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    if !root.beschaeftigt && root.fehler != "": Rectangle {
+        vertical-stretch: 0;
+        background: #2a1719;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #5a2a2e;
+        VerticalLayout {
+            padding: 14px;
+            Text {
+                text: root.fehler;
+                color: #f2b8b8;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { vertical-stretch: 1; }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        Textknopf {
+            text: "Abbrechen";
+            geklickt => { root.abbrechen(); }
+        }
+        if !root.beschaeftigt: Textknopf {
+            text: "Registrieren";
+            betont: true;
+            geklickt => { root.registrieren(); }
+        }
+    }
+}
+
+// PSN-Konto-ID per Anmeldung bei PlayStation ermitteln
+component PsnSeite inherits VerticalLayout {
+    in-out property <string> adresse;
+    in property <bool> beschaeftigt;
+    in property <string> fehler;
+    callback oeffnen;
+    callback holen;
+    callback zurueck;
+
+    padding: 28px;
+    spacing: 0px;
+
+    Text {
+        text: "PSN-Konto-ID holen";
+        color: Farben.text;
+        font-size: 22px;
+        font-weight: 700;
+    }
+
+    Rectangle { height: 18px; }
+
+    Rectangle {
+        background: Farben.karte;
+        border-radius: 16px;
+        vertical-stretch: 0;
+        border-width: 1px;
+        border-color: Farben.rand;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text {
+                text: "1. Anmeldeseite von PlayStation im Browser öffnen und dort mit deinem PSN-Konto anmelden.";
+                color: Farben.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Textknopf {
+                    text: "Anmeldeseite öffnen";
+                    betont: true;
+                    geklickt => { root.oeffnen(); }
+                }
+            }
+            Text {
+                text: "2. Nach der Anmeldung zeigt der Browser eine fast leere Seite (oder einen Fehler) – das ist richtig. Die komplette Adresse aus der Adresszeile kopieren (beginnt mit https://remoteplay…) und hier einfügen:";
+                color: Farben.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            LineEdit {
+                text <=> root.adresse;
+                enabled: !root.beschaeftigt;
+                placeholder-text: "https://remoteplay.dl.playstation.net/…?code=…";
+            }
+            Text {
+                text: "Fernspiel fragt damit einmal bei Sony die Konto-Nummer ab. Anmeldedaten und Zugangs-Token werden nicht gespeichert.";
+                color: Farben.leise;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { height: 16px; }
+
+    if root.beschaeftigt: HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        Spinner {
+            indeterminate: true;
+            width: 20px;
+            height: 20px;
+        }
+        Text {
+            text: "Frage Sony …";
+            color: Farben.text;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    if !root.beschaeftigt && root.fehler != "": Rectangle {
+        vertical-stretch: 0;
+        background: #2a1719;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #5a2a2e;
+        VerticalLayout {
+            padding: 14px;
+            Text {
+                text: root.fehler;
+                color: #f2b8b8;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    Rectangle { vertical-stretch: 1; }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        Textknopf {
+            text: "Zurück";
+            geklickt => { root.zurueck(); }
+        }
+        if !root.beschaeftigt: Textknopf {
+            text: "Konto-ID holen";
+            betont: true;
+            geklickt => { root.holen(); }
         }
     }
 }
@@ -572,7 +951,7 @@ export component Startfenster inherits Window {
     in property <string> meldung;
     in property <string> fehler;
     in property <string> letzte-sitzung;
-    in-out property <int> seite: 0; // 0 Start, 1 Einstellungen
+    in-out property <int> seite: 0; // 0 Start, 1 Einstellungen, 2 Konsole hinzufügen, 3 PSN-Konto-ID holen
 
     // Einstellungen (Rust füllt sie beim Öffnen)
     in-out property <int> e-aufloesung: 1;
@@ -585,11 +964,36 @@ export component Startfenster inherits Window {
     in-out property <string> e-pin;
     in property <bool> e-pin-gesetzt;
     in property <string> e-fehler;
+    in property <string> e-meldung;
+    in property <[KonsoleZeile]> e-konsolen;
+    in-out property <int> e-konsole;
+
+    // Konsole hinzufügen
+    in-out property <string> k-adresse;
+    in-out property <string> k-code;
+    in-out property <string> k-konto;
+    in property <string> k-konto-hinweis;
+    in property <bool> k-beschaeftigt;
+    in property <string> k-fehler;
+
+    // PSN-Konto-ID holen
+    in-out property <string> p-adresse;
+    in property <bool> p-beschaeftigt;
+    in-out property <string> p-fehler;
 
     callback verbinden();
     callback abbrechen();
     callback einstellungen-oeffnen();
     callback einstellungen-speichern();
+    callback konsole-gewaehlt(int);
+    callback konsole-entfernen();
+    callback konsole-hinzufuegen();
+    callback registrieren();
+    callback registrieren-abbrechen();
+    callback registriert(); // Rust intern: Registrier-Thread fertig
+    callback psn-oeffnen();
+    callback psn-holen();
+    callback psn-geholt(); // Rust intern: Abfrage-Thread fertig
 
     forward-focus: tasten;
     changed seite => {
@@ -602,6 +1006,14 @@ export component Startfenster inherits Window {
                 return accept;
             }
             if (e.text == Key.Escape) {
+                if (root.seite == 3) {
+                    if (!root.p-beschaeftigt) { root.seite = 2; }
+                    return accept;
+                }
+                if (root.seite == 2) {
+                    if (root.k-beschaeftigt) { root.registrieren-abbrechen(); } else { root.seite = 1; }
+                    return accept;
+                }
                 if (root.seite == 1) { root.seite = 0; return accept; }
                 if (root.beschaeftigt) { root.abbrechen(); return accept; }
             }
@@ -632,8 +1044,35 @@ export component Startfenster inherits Window {
             pin <=> root.e-pin;
             pin-gesetzt: root.e-pin-gesetzt;
             fehler: root.e-fehler;
+            meldung: root.e-meldung;
+            konsolen: root.e-konsolen;
+            konsole <=> root.e-konsole;
             speichern => { root.einstellungen-speichern(); }
             zurueck => { root.seite = 0; tasten.focus(); }
+            konsole-gewaehlt(i) => { root.konsole-gewaehlt(i); }
+            hinzufuegen => { root.konsole-hinzufuegen(); }
+            entfernen => { root.konsole-entfernen(); }
+        }
+        if root.seite == 2: Hinzufuegeseite {
+            adresse <=> root.k-adresse;
+            code <=> root.k-code;
+            konto <=> root.k-konto;
+            konto-hinweis: root.k-konto-hinweis;
+            beschaeftigt: root.k-beschaeftigt;
+            fehler: root.k-fehler;
+            registrieren => { root.registrieren(); }
+            psn-anmelden => { root.p-adresse = ""; root.p-fehler = ""; root.seite = 3; }
+            abbrechen => {
+                if (root.k-beschaeftigt) { root.registrieren-abbrechen(); } else { root.seite = 1; }
+            }
+        }
+        if root.seite == 3: PsnSeite {
+            adresse <=> root.p-adresse;
+            beschaeftigt: root.p-beschaeftigt;
+            fehler: root.p-fehler;
+            oeffnen => { root.psn-oeffnen(); }
+            holen => { root.psn-holen(); }
+            zurueck => { if (!root.p-beschaeftigt) { root.seite = 2; } }
         }
     }
 }
